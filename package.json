@@ -1,0 +1,7 @@
+{
+  "name": "planificador-siv-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prototipo frontend para planificación aleatoria y seguimiento de inspecciones veterinarias SIV"
+}
