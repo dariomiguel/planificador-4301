@@ -1,0 +1,1669 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIV - Sistema de Inspección Veterinaria | Planillas Diarias</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS para exportación real a .ods / .xlsx -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+
+    /* Estilos específicos para impresión A4 ultra compacta */
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 8mm 8mm 8mm 8mm;
+      }
+      body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      #print-area {
+        display: block !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        box-shadow: none !important;
+        border: none !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .print-columns {
+        column-count: 2;
+        column-gap: 10px;
+      }
+      .sector-card-print {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        margin-bottom: 6px;
+        border: 1px solid #334155 !important;
+      }
+      .print-footer-block {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+    }
+
+    /* Vista previa en pantalla imitando hoja A4 */
+    .a4-preview-sheet {
+      background: #ffffff;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.12), 0 8px 10px -6px rgba(0, 0, 0, 0.08);
+      border: 1px solid #cbd5e1;
+    }
+
+    /* Scrollbars limpios para matrices grandes */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #64748b;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- BARRA SUPERIOR DE NAVEGACIÓN (NO SE IMPRIME) -->
+  <header class="no-print bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-emerald-600 text-white font-extrabold px-2.5 py-1.5 rounded-lg text-sm tracking-wider shadow">
+          SIV
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold leading-tight">Planificador de Inspección Veterinaria</h1>
+          <p class="text-xs text-slate-400">Generador Compacto A4 · Control Semanal Aleatorio · Matriz .ODS</p>
+        </div>
+      </div>
+
+      <!-- Pestañas Principales -->
+      <nav class="flex bg-slate-800 p-1 rounded-xl gap-1">
+        <button onclick="switchTab('planificacion')" id="tab-btn-planificacion" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-emerald-600 text-white shadow">
+          1. Planilla Diaria (PDF)
+        </button>
+        <button onclick="switchTab('matriz')" id="tab-btn-matriz" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-700">
+          2. Matriz Mensual (.ODS)
+        </button>
+        <button onclick="switchTab('basedatos')" id="tab-btn-basedatos" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-700">
+          3. Base de Datos Tareas
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- CONTENEDOR DE NOTIFICACIONES TOAST (NO SE IMPRIME) -->
+  <div id="toast-container" class="no-print fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- MODAL DE CONFIRMACIÓN PERSONALIZADO (SIN ALERT/CONFIRM NATIVO) -->
+  <div id="custom-modal" class="no-print hidden fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200">
+      <h3 id="modal-title" class="text-lg font-bold text-slate-900 mb-2">Confirmar acción</h3>
+      <p id="modal-message" class="text-sm text-slate-600 mb-5"></p>
+      <div class="flex justify-end gap-2">
+        <button id="modal-cancel" class="px-4 py-2 rounded-xl text-sm font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 transition">Cancelar</button>
+        <button id="modal-confirm" class="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- PESTAÑA 1: PLANIFICACIÓN MENSUAL Y PLANILLA DIARIA (PDF)              -->
+  <!-- ===================================================================== -->
+  <main id="view-planificacion" class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+    
+    <!-- COLUMNA IZQUIERDA: CONTROLES, CALENDARIO SEMANAL Y CONFIGURACIÓN DEL DÍA (NO SE IMPRIME) -->
+    <aside class="no-print lg:col-span-5 xl:col-span-4 flex flex-col gap-3">
+      
+      <!-- 1. Selector de Mes/Año y Datos del Establecimiento -->
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-600"></span> Datos del Establecimiento y Período
+          </h2>
+          <button onclick="toggleEstConfig()" id="btn-toggle-est" class="text-xs text-emerald-700 font-semibold hover:underline">
+            Ocultar datos
+          </button>
+        </div>
+
+        <!-- Selector Año / Mes -->
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Mes</label>
+            <select id="select-month" onchange="onMonthYearChange()" class="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-sm font-medium bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+              <option value="0">Enero</option>
+              <option value="1">Febrero</option>
+              <option value="2">Marzo</option>
+              <option value="3">Abril</option>
+              <option value="4">Mayo</option>
+              <option value="5">Junio</option>
+              <option value="6">Julio</option>
+              <option value="7">Agosto</option>
+              <option value="8">Septiembre</option>
+              <option value="9">Octubre</option>
+              <option value="10">Noviembre</option>
+              <option value="11">Diciembre</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase mb-1">Año</label>
+            <input type="number" id="input-year" min="2020" max="2040" onchange="onMonthYearChange()" class="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-sm font-medium bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+          </div>
+        </div>
+
+        <!-- Datos de encabezado de planilla -->
+        <div id="est-config-fields" class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+          <div class="col-span-2 sm:col-span-1">
+            <label class="block text-[11px] font-semibold text-slate-500 mb-0.5">Establecimiento / Planta</label>
+            <input type="text" id="cfg-planta" oninput="saveHeaderConfig()" placeholder="Ej. Frigorífico Modelo S.A." class="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs">
+          </div>
+          <div class="col-span-2 sm:col-span-1">
+            <label class="block text-[11px] font-semibold text-slate-500 mb-0.5">Nº Oficial SENASA</label>
+            <input type="text" id="cfg-senasa" oninput="saveHeaderConfig()" placeholder="Ej. Est. N° 1234" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs">
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 mb-0.5">Inspector Veterinario</label>
+            <input type="text" id="cfg-inspector" oninput="saveHeaderConfig()" placeholder="Dr./Dra. Apellido" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs">
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 mb-0.5">Turno / Horario</label>
+            <input type="text" id="cfg-turno" oninput="saveHeaderConfig()" placeholder="Ej. Mañana / Único" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs">
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Calendario Semanal Operativo -->
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-bold text-slate-800 uppercase tracking-wide">Calendario Operativo del Mes</h2>
+          <span class="text-[11px] text-slate-500">Clic en un día para ver planilla</span>
+        </div>
+        
+        <!-- Leyenda rápida -->
+        <div class="flex flex-wrap gap-2 text-[10px] mb-3 bg-slate-50 p-2 rounded-xl border border-slate-200">
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-white border border-slate-400 inline-block"></span> Operativo</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block"></span> Realizado</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-amber-200 border border-amber-400 inline-block"></span> Feriado / Sin Act.</span>
+          <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-slate-200 inline-block"></span> Fin de Semana</span>
+        </div>
+
+        <!-- Contenedor de Semanas -->
+        <div id="calendar-weeks-container" class="flex flex-col gap-2.5 max-h-[380px] overflow-y-auto pr-1">
+          <!-- Renderizado dinámico por JS -->
+        </div>
+      </div>
+
+      <!-- 3. Configuración Específica del Día Seleccionado -->
+      <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+        <div class="flex items-center justify-between mb-2">
+          <div>
+            <span class="text-[11px] font-bold uppercase text-emerald-700 block">Jornada Seleccionada</span>
+            <h3 id="selected-day-title" class="text-base font-extrabold text-slate-900">Lunes 1 de Mayo</h3>
+          </div>
+          <button onclick="reshuffleSelectedWeek()" title="Volver a sortear aleatoriamente las tareas de esta semana" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1 transition">
+            🎲 Re-sortear Semana
+          </button>
+        </div>
+
+        <!-- Botones de Estado del Día -->
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          <button id="btn-toggle-holiday" onclick="toggleDayHoliday()" class="px-3 py-2 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5">
+            🚫 Marcar Feriado / Sin Act.
+          </button>
+          <button id="btn-toggle-completed" onclick="toggleDayCompleted()" class="px-3 py-2 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5">
+            ✅ Marcar Día Realizado
+          </button>
+        </div>
+
+        <!-- Control de Sectores Activos en este día -->
+        <div id="day-sectors-control" class="border-t border-slate-100 pt-2.5">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-xs font-bold text-slate-700">Sectores con Actividad Hoy:</span>
+            <span class="text-[10px] text-slate-500">Desmarcar redistribuye tareas en la semana</span>
+          </div>
+          <div id="day-sectors-checkboxes" class="grid grid-cols-2 gap-1.5">
+            <!-- Checkboxes de sectores generados por JS -->
+          </div>
+        </div>
+
+        <!-- Notas / Condiciones del día para el PDF -->
+        <div class="grid grid-cols-2 gap-2 mt-3 pt-2.5 border-t border-slate-100">
+          <div>
+            <label class="block text-[10px] font-semibold text-slate-500 uppercase mb-0.5">Clima / Temp. Ext.</label>
+            <input type="text" id="day-clima" oninput="saveDayMeta()" placeholder="Ej. Despejado / 16°C" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs">
+          </div>
+          <div>
+            <label class="block text-[10px] font-semibold text-slate-500 uppercase mb-0.5">Tropa / Faena Est.</label>
+            <input type="text" id="day-faena" oninput="saveDayMeta()" placeholder="Ej. 320 cab. / Desp. Normal" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs">
+          </div>
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- COLUMNA DERECHA: VISTA PREVIA DE LA PLANILLA DIARIA A4 (SE IMPRIME) -->
+    <section class="lg:col-span-7 xl:col-span-8 flex flex-col gap-3">
+      
+      <!-- Barra de herramientas de impresión (NO SE IMPRIME) -->
+      <div class="no-print bg-white rounded-2xl p-3 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-bold text-slate-700">Vista Previa Planilla Diaria:</span>
+          <span id="preview-stats-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+            0 tareas asignadas
+          </span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-100 px-2.5 py-1.5 rounded-xl cursor-pointer">
+            <input type="checkbox" id="chk-two-cols" checked onchange="togglePreviewColumns()" class="rounded text-emerald-600">
+            <span>Diseño 2 Columnas (Ultra Compacto)</span>
+          </label>
+
+          <button onclick="window.print()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm flex items-center gap-2 transition">
+            🖨️ Imprimir / Guardar PDF (A4)
+          </button>
+        </div>
+      </div>
+
+      <!-- HOJA A4 IMPRIMIBLE -->
+      <div id="print-area" class="a4-preview-sheet rounded-xl p-4 sm:p-6 mx-auto w-full max-w-[210mm] min-h-[297mm] text-slate-900">
+        <!-- Contenido dinámico de la planilla diaria -->
+      </div>
+
+    </section>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- PESTAÑA 2: MATRIZ MENSUAL (.ODS / GRILLA DE SEGUIMIENTO)              -->
+  <!-- ===================================================================== -->
+  <main id="view-matriz" class="hidden flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-4 flex flex-col gap-3">
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900">Matriz Mensual de Cumplimiento SIV (<span id="matriz-month-label">Mayo 2024</span>)</h2>
+        <p class="text-xs text-slate-500">Sincronizada con el calendario operativo. Hacé clic en cualquier celda de un día activo para cambiar su estado de inspección.</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Selector de hoja/programa -->
+        <div class="flex bg-slate-100 p-1 rounded-xl gap-1" id="matriz-sheet-tabs">
+          <button onclick="selectMatrizSheet('POES')" class="matriz-sheet-btn px-3 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white">POES</button>
+          <button onclick="selectMatrizSheet('BPM')" class="matriz-sheet-btn px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200">BPM</button>
+          <button onclick="selectMatrizSheet('APPCC')" class="matriz-sheet-btn px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200">APPCC</button>
+          <button onclick="selectMatrizSheet('SPS')" class="matriz-sheet-btn px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200">SPS</button>
+          <button onclick="selectMatrizSheet('BIENESTAR_ANIMAL')" class="matriz-sheet-btn px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200">BIENESTAR ANIMAL</button>
+        </div>
+
+        <button onclick="exportToODS()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow flex items-center gap-1.5 transition">
+          📥 Descargar Programa Mensual (.ODS)
+        </button>
+      </div>
+    </div>
+
+    <!-- Referencias de colores oficiales del ODS -->
+    <div class="bg-white rounded-xl px-4 py-2.5 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="font-bold text-slate-700">Referencias:</span>
+        <span class="flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-emerald-500 inline-block border border-emerald-700"></span> Cumplimiento / Sector Inspeccionado</span>
+        <span class="flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-amber-400 inline-block border border-amber-600"></span> No Conformidad (Anexo II)</span>
+        <span class="flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-orange-500 inline-block border border-orange-700"></span> Incumplimiento (Anexo II)</span>
+        <span class="flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-red-600 inline-block border border-red-800"></span> Riesgo Producto</span>
+        <span class="flex items-center gap-1.5"><span class="w-4 h-4 rounded bg-slate-300 inline-block border border-slate-400"></span> Sin Actividad / Feriado</span>
+      </div>
+      <span class="text-[11px] text-slate-500 italic">Tip: Las celdas con punto (•) son las tareas sorteadas para ese día.</span>
+    </div>
+
+    <!-- Tabla Matrix -->
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto flex-1">
+      <table id="matriz-table" class="w-full border-collapse text-xs">
+        <!-- Renderizado dinámico -->
+      </table>
+    </div>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- PESTAÑA 3: BASE DE DATOS DE TAREAS (CRUD Y RESPALDO)                  -->
+  <!-- ===================================================================== -->
+  <main id="view-basedatos" class="hidden flex-1 max-w-[1400px] w-full mx-auto p-3 sm:p-4 flex flex-col gap-4">
+    
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-extrabold text-slate-900">Base de Datos de Tareas por Programa y Sector</h2>
+        <p class="text-xs text-slate-500">Agregá, editá o eliminá ítems de inspección. Los cambios se guardan automáticamente en tu navegador.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button onclick="exportDBJson()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
+          📤 Exportar Respaldo (.JSON)
+        </button>
+        <label class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer transition">
+          📥 Importar (.JSON)
+          <input type="file" accept=".json" onchange="importDBJson(event)" class="hidden">
+        </label>
+        <button onclick="confirmResetDB()" class="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold transition">
+          🔄 Restaurar Datos Originales
+        </button>
+      </div>
+    </div>
+
+    <!-- Formulario para agregar nueva tarea -->
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+      <h3 class="text-xs font-bold uppercase text-slate-700 mb-3">Agregar Nueva Tarea de Inspección</h3>
+      <form onsubmit="addNewTask(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+        <div class="lg:col-span-2">
+          <label class="block text-[11px] font-semibold text-slate-500 mb-1">Programa</label>
+          <select id="new-task-programa" onchange="updateNewTaskMomentos()" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold bg-slate-50">
+            <option value="POES">POES (Diario)</option>
+            <option value="BPM">BPM (Diario)</option>
+            <option value="APPCC">APPCC (Diario)</option>
+            <option value="BIENESTAR_ANIMAL">BIENESTAR ANIMAL (Diario)</option>
+            <option value="SPS">SPS (Semanal)</option>
+          </select>
+        </div>
+        <div class="lg:col-span-2">
+          <label class="block text-[11px] font-semibold text-slate-500 mb-1">Momento / Tipo</label>
+          <select id="new-task-momento" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold bg-slate-50">
+            <option value="PRE-OPERACIONAL">PRE-OPERACIONAL</option>
+            <option value="OPERATIVIDAD">OPERATIVIDAD</option>
+          </select>
+        </div>
+        <div class="lg:col-span-3">
+          <label class="block text-[11px] font-semibold text-slate-500 mb-1">Sector Físico</label>
+          <select id="new-task-sector" class="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold bg-slate-50">
+            <!-- Llenado dinámico con sectores estándar -->
+          </select>
+        </div>
+        <div class="lg:col-span-4">
+          <label class="block text-[11px] font-semibold text-slate-500 mb-1">Descripción de la Tarea / Punto a Inspeccionar</label>
+          <input type="text" id="new-task-nombre" required placeholder="Ej. TEMPERATURA DE ESTERILIZADORES" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase">
+        </div>
+        <div class="lg:col-span-1">
+          <button type="submit" class="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow transition">
+            + Agregar
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Filtros y Listado de Tareas -->
+    <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex-1 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="text" id="db-search" oninput="renderDBTable()" placeholder="Buscar tarea..." class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs w-full sm:w-64">
+        <select id="db-filter-programa" onchange="renderDBTable()" class="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-medium">
+          <option value="ALL">Todos los Programas</option>
+          <option value="POES">POES</option>
+          <option value="BPM">BPM</option>
+          <option value="APPCC">APPCC</option>
+          <option value="BIENESTAR_ANIMAL">BIENESTAR ANIMAL</option>
+          <option value="SPS">SPS</option>
+        </select>
+        <select id="db-filter-sector" onchange="renderDBTable()" class="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-medium">
+          <option value="ALL">Todos los Sectores</option>
+        </select>
+        <span id="db-count-label" class="ml-auto text-xs font-semibold text-slate-500">0 tareas</span>
+      </div>
+
+      <div class="overflow-x-auto max-h-[520px] border border-slate-200 rounded-xl">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead class="bg-slate-100 text-slate-700 sticky top-0 border-b border-slate-200">
+            <tr>
+              <th class="p-2.5 font-bold">Programa</th>
+              <th class="p-2.5 font-bold">Momento</th>
+              <th class="p-2.5 font-bold">Sector</th>
+              <th class="p-2.5 font-bold">Tarea / Ítem de Inspección</th>
+              <th class="p-2.5 font-bold text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="db-table-body" class="divide-y divide-slate-100">
+            <!-- Renderizado dinámico -->
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- LÓGICA JAVASCRIPT COMPLETA                                            -->
+  <!-- ===================================================================== -->
+  <script>
+    // =========================================================================
+    // 1. DEFINICIÓN DE SECTORES ESTÁNDAR Y BASE DE DATOS PRECARGADA
+    // =========================================================================
+    const SECTORES_ORDEN = [
+      "PLAYA DE FAENA",
+      "DESPOSTADA",
+      "MENUDENCIAS - TRIPERÍA",
+      "CUARTEO",
+      "SALADERO",
+      "CORRALES",
+      "CÁMARAS Y ANTECÁMARAS",
+      "EXTERIORES Y GENERALES"
+    ];
+
+    const MONTH_NAMES = [
+      "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+      "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+    ];
+
+    const DAY_NAMES = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+
+    // Datos extraídos fielmente del archivo "MAYO 2024 - Programa mensual SIV.ods"
+    const DEFAULT_TASKS_RAW = [
+      // --- POES: PRE-OPERACIONAL DESPOSTADA ---
+      ...["DEPÓSITO - GUARDA INSTRUMENTAL DE TRABAJO", "AUSENCIA DE CONDENSACIÓN", "SUPERFICIES DE PALCOS", "CINTA DE HUESOS L.N 1", "CINTA DE CORTES L.N 1", "MESAS DESPOSTE L.N 1", "MESAS DE CHARQUEO L.N 1", "CINTA DE HUESOS L.N 2", "CINTA DE CORTES L.N 2", "MESAS DE DESPOSTE L.N 2", "MESAS DE CHARQUEO L.N 2", "SIERRAS", "MESAS DE ENVASADO PRIMARIO", "BALANZA DE CORTES", "CINTA DE CORTES ENVASADOS", "MESA DE RE - INSPECCIÓN VETERINARIA", "MAQUINA DE VACÍO", "TÚNEL DE TERMOCONTRACCIÓN", "TEMPERATURA DE ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS", "CONTROL DE CLORO", "ROLDANAS", "HERRAMIENTAS"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "PRE-OPERACIONAL", sector: "DESPOSTADA", nombre: t })),
+
+      // --- POES: OPERATIVIDAD DESPOSTADA ---
+      ...["HIGIENE DE PISOS - PAREDES Y TECHOS", "HIGIENE DE EQUIPOS Y UTENSILIOS", "TEMPERATURA DE ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS", "TEMPERATURA DE CARNE EN EL INGRESO", "TEMPERATURA DE CORTE A DESPACHAR", "CONTROL DE CLORO"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "DESPOSTADA", nombre: t })),
+
+      // --- POES: PRE-OPERACIONAL PLAYA DE FAENA ---
+      ...["DEPÓSITO - GUARDA INSTRUMENTAL DE TRABAJO", "AUSENCIA DE CONDENSACIÓN", "CORTADORA DE CUERNOS", "CORTADORA DE PATAS", "DESOLLADORAS", "SELLOS", "TIRABUZON - COCODRILOS", "SIERRA DE PECHO", "GANCHOS NORIA DE CABEZAS", "SIERRA DE 1/2 RESES", "BANDEJA DE VISCERAS", "TUBOS VISCERAS", "SUPERFICIES DE PALCOS", "PALCO DE TIPIFICACIÓN - ETIQUETAS", "BATEAS", "CARROS", "CABINA DE ACIDO LACTICO", "TEMPERATURA DE ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS", "CONTROL DE CLORO", "ROLDANAS", "HERRAMIENTAS"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "PRE-OPERACIONAL", sector: "PLAYA DE FAENA", nombre: t })),
+
+      // --- POES: OPERATIVIDAD PLAYA DE FAENA ---
+      ...["SINCRONIZACION CABEZA - RES - VISCERAS", "HIGIENE DE EQUIPOS Y UTENSILIOS", "HIGIENE DE PISOS - PAREDES Y TECHOS", "TEMPERATURA DE ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS", "CONTROL DE CLORO"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "PLAYA DE FAENA", nombre: t })),
+
+      // --- POES: PRE-OPERACIONAL MENUDENCIAS - TRIPERÍA ---
+      ...["DEPÓSITO - GUARDA INSTRUMENTAL DE TRABAJO", "CENTRIFUGA", "MESAS DE TRABAJO", "CANASTOS DE PLASTICOS", "BATEAS, TAMBORES", "TUBOS MENUDENCIAS", "CORRECTA DISPOSICIÓN DE HIELO", "MONDONGUERA", "DESARRADORA", "DESORILLADORA", "CONTROL DE CLORO", "ROLDANAS", "HACHA CORTADORA DE CABEZAS PARA EXTRACCIÓN DE SESOS"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "PRE-OPERACIONAL", sector: "MENUDENCIAS - TRIPERÍA", nombre: t })),
+
+      // --- POES: OPERATIVIDAD MENUDENCIAS - TRIPERÍA ---
+      ...["TEMPERATURA DE ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS", "TEMPERATURA DE COCINAS"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "MENUDENCIAS - TRIPERÍA", nombre: t })),
+
+      // --- POES: PRE-OPERACIONAL CUARTEO ---
+      ...["DEPÓSITO - GUARDA INSTRUMENTAL DE TRABAJO", "CONTROL DE CLORO", "CHAPON", "SIERRA DE HUESOS", "ROLDANAS", "FUNCIONAMIENTO DE LAVAMANOS", "TEMPERATURA DE ESTERILIZADORES"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "PRE-OPERACIONAL", sector: "CUARTEO", nombre: t })),
+
+      // --- POES: OPERATIVIDAD CUARTEO ---
+      ...["TEMPERATURA DE INGRESO DE MATERIA PRIMA", "TEMPERATURA DE ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "CUARTEO", nombre: t })),
+
+      // --- POES: PRE-OPERACIONAL SALADERO ---
+      ...["HIGIENE PILETONES", "ROLDANAS", "CABINA LAVADO POR ASPERSIÓN", "HERRAMIENTAS", "FUNCIONAMIENTO DE LAVAMANOS", "TEMPERATURA ESTERILIZACIÓN"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "PRE-OPERACIONAL", sector: "SALADERO", nombre: t })),
+
+      // --- POES: OPERATIVIDAD SALADERO ---
+      ...["TEMPERATURA ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS", "TEMPERATURA DE SALA (>10°)", "TEMPERATURA DE AGUA DE PILETONES"].map(t => ({ programa: "POES", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "SALADERO", nombre: t })),
+
+      // --- BPM: OPERATIVIDAD DESPOSTADA ---
+      ...["OPERATIVIDAD DRESSING", "OPERATIVIDAD DE DESPOSTADA", "OPERATIVIDAD DE CHARQUEO", "HUESOS, CARTÍLAGOS, TINTAS, GANGLIOS LINFÁTICOS Y OTROS CONTAMINANTES", "OPERATIVIDAD EN EL LAVADO DE HERRAMIENTAS", "OPERATIVIDAD EN ESTERILIZADO DE HERRAMIENTAS"].map(t => ({ programa: "BPM", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "DESPOSTADA", nombre: t })),
+
+      // --- BPM: OPERATIVIDAD PLAYA DE FAENA ---
+      ...["NOQUEO", "RECORTE DE CUERNOS", "SACADO DE UBRE", "GARREO MANOS Y PATAS", "LIGADURA DE CULATA", "SEPARACION Y LIGADO DE ESOFAGO", "LAVADO DE CABEZA E INSPECCIÓN", "EVISCERADO", "OPERATIVIDAD EN LAVADO Y ESTERILIZADO DE HERRAMIENTAS"].map(t => ({ programa: "BPM", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "PLAYA DE FAENA", nombre: t })),
+
+      // --- BPM: OPERATIVIDAD MENUDENCIAS - TRIPERÍA ---
+      ...["OPERATIVIDAD EN LAVADO Y ESTERILIZADO DE HERRAMIENTAS"].map(t => ({ programa: "BPM", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "MENUDENCIAS - TRIPERÍA", nombre: t })),
+
+      // --- BPM: OPERATIVIDAD CUARTEO ---
+      ...["OPERATIVIDAD EN LAVADO Y ESTERILIZADO DE HERRAMIENTAS"].map(t => ({ programa: "BPM", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "CUARTEO", nombre: t })),
+
+      // --- BPM: OPERATIVIDAD SALADERO ---
+      ...["TEMPERATURA ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS", "TEMPERATURA DE SALA (>10°)", "TEMPERATURA DE AGUA DE PILETONES"].map(t => ({ programa: "BPM", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "SALADERO", nombre: t })),
+
+      // --- APPCC ---
+      ...["AUSENCIA DE MANCHAS VERDES Y BLANCAS (CIRC. Nº 3834)", "TEMPERATURA DE RECORTES EN DESPOSTADA", "DETECTOR DE METALES EN DESPOSTADA"].map(t => ({ programa: "APPCC", frecuencia: "DIARIO", momento: "PCC / OPERATIVO", sector: "DESPOSTADA", nombre: t })),
+      ...["ASPERCION DE ACIDO LACTICO"].map(t => ({ programa: "APPCC", frecuencia: "DIARIO", momento: "PCC / OPERATIVO", sector: "PLAYA DE FAENA", nombre: t })),
+
+      // --- BIENESTAR ANIMAL ---
+      ...["RECEPCION DE HACIENDA", "DESCENSO DE LOS ANIMALES", "ESTADIA EN LA PLANTA", "MOVIMIENTO DENTRO DE LA PLANTA"].map(t => ({ programa: "BIENESTAR_ANIMAL", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "CORRALES", nombre: t })),
+      ...["ACCESO A FAENA, INMOVILIZACION Y SUJECION", "INSENSIBILIZACION Y SACRIFICIO"].map(t => ({ programa: "BIENESTAR_ANIMAL", frecuencia: "DIARIO", momento: "OPERATIVIDAD", sector: "PLAYA DE FAENA", nombre: t })),
+
+      // --- SPS (SEMANAL) ---
+      ...["CANTINA - COMEDOR", "VESTUARIOS - BAÑOS", "LAVADERO DE ROLDANAS", "SALA DE MÁQUINAS", "SALA DE CALDERAS", "PAÑOL - INSUMOS", "DEPÓSITO DE BOLSAS POLIETILENO", "DEPÓSITO DE CAJAS", "DOCK DE CARGA", "TALLER DE MANTENIMIENTO", "SECTOR EFLUENTES", "DEPÓSITO DE RODENTICIDAS E INSECTICIDAS", "PREDIO Y CONTROL DE PLAGAS", "ORDENAMIENTO Y LIMPIEZA DE EXTERIORES", "ACCESOS Y CALLES INTERNAS"].map(t => ({ programa: "SPS", frecuencia: "SEMANAL", momento: "SEMANAL", sector: "EXTERIORES Y GENERALES", nombre: t })),
+      ...["PISOS - PAREDES - TECHOS - TRANQUERAS (puertas)", "LUMINARIAS", "DEPÓSITO DE FARDO (alimento para más de 24 hs. de estadía)", "SUMINISTRO DE AGUA Y USO", "DESAGÜES", "IDENTIFICACIÓN Y MOVIMIENTO DE LAS TROPAS", "SEPARACIÓN E IDENTIFICACIÓN DE LOS OBSERVADOS", "SALA DE EMERGENCIAS Y SU OPERATIVIDAD", "SALA DE NECROPSIAS Y SU OPERATIVIDAD", "LAVADERO DE CAMIONES", "VESTUARIOS"].map(t => ({ programa: "SPS", frecuencia: "SEMANAL", momento: "SEMANAL", sector: "CORRALES", nombre: t })),
+      ...["PISOS - PAREDES - TECHOS", "LUMINARIAS", "SOPORTE DE PANTALLAS", "EQUIPOS DE FRÍO - TEMPERATURA AMBIENTE", "VENTILADORES", "SALA AFILADO DE CUCHILLAS", "FUNCIONAMIENTO DE LAVAMANOS", "DESAGÜES", "HERMETICIDAD (Puertas, portones y ventanas)", "RIELES"].map(t => ({ programa: "SPS", frecuencia: "SEMANAL", momento: "SEMANAL", sector: "DESPOSTADA", nombre: t })),
+      ...["PISOS - PAREDES - TECHOS", "RIELES", "ILUMINARIAS", "VENTILADORES", "EXTRACTORES DE AIRE", "SALA AFILADO DE CUCHILLAS", "CONTROL DE COMISOS - DESNATURALIZACION DE COMISOS", "DESAGÜES", "HERMETICIDAD (Puertas, portones y ventanas)", "ZONA SUCIA - CAJÓN DE NOQUEO Y CAJÓN GIRATORIO KOSHER"].map(t => ({ programa: "SPS", frecuencia: "SEMANAL", momento: "SEMANAL", sector: "PLAYA DE FAENA", nombre: t })),
+      ...["PISOS - PAREDES - TECHOS", "FUNCIONAMIENTO DE LAVAMANOS", "LUMINARIAS", "VENTILADORES", "EXTRACTORES DE AIRE", "SALA AFILADO DE CUCHILLAS", "DESAGÜES", "HERMETICIDAD (Puertas, portones y ventanas)"].map(t => ({ programa: "SPS", frecuencia: "SEMANAL", momento: "SEMANAL", sector: "MENUDENCIAS - TRIPERÍA", nombre: t })),
+      ...["PISOS - PAREDES - TECHOS", "LUMINARIAS", "VENTILADORES", "EQUIPOS DE FRÍO - TEMPERATURA AMBIENTE", "EXTRACTORES DE AIRE", "SALA AFILADO DE CUCHILLAS", "DESAGÜES", "HERMETICIDAD (Puertas, portones y ventanas)"].map(t => ({ programa: "SPS", frecuencia: "SEMANAL", momento: "SEMANAL", sector: "CUARTEO", nombre: t })),
+      ...["PISOS - PAREDES - TECHOS - SOPORTES", "TEMPERATURA DE ESTERILIZADORES", "FUNCIONAMIENTO DE LAVAMANOS", "FUNCIONAMIENTO DE LAVADERO DE CUARTOS", "EQUIPOS DE FRÍO - TEMPERATURA AMBIENTE", "TEMPERATURA DE PILETONES", "CALIDAD DE SAL - ALMACENAMIENTO Y USO - TUBO SOPLADO", "LUMINARIAS", "VENTILADORES", "DESAGÜES", "HERMETICIDAD (Puertas)"].map(t => ({ programa: "SPS", frecuencia: "SEMANAL", momento: "SEMANAL", sector: "SALADERO", nombre: t })),
+      ...["RIELES", "DESAGÜES", "PISOS - PAREDES - TECHOS - PUERTAS", "HERMETICIDAD (Puertas)", "ILUMINACIÓN", "CONDENSACIÓN", "EQUIPOS DE FRÍO Y TEMPERATURA DE CÁMARAS", "CONDICIONES DEL PRODUCTO ALMACENADO"].map(t => ({ programa: "SPS", frecuencia: "SEMANAL", momento: "SEMANAL", sector: "CÁMARAS Y ANTECÁMARAS", nombre: t }))
+    ];
+
+    // =========================================================================
+    // 2. ESTADO GLOBAL DE LA APLICACIÓN Y ALMACENAMIENTO LOCAL
+    // =========================================================================
+    const STORAGE_KEYS = {
+      TASKS: "siv_tasks_db_v1",
+      HEADER: "siv_header_cfg_v1",
+      MONTHS: "siv_months_state_v1"
+    };
+
+    let appState = {
+      tasks: [],
+      header: {
+        planta: "FRIGORÍFICO ESTABLECIMIENTO MODELO S.A.",
+        senasa: "EST. OFICIAL N° 2048",
+        inspector: "Dr. Juan Pérez (M.N. 12450)",
+        turno: "06:00 a 15:00 hs"
+      },
+      year: new Date().getFullYear(),
+      month: new Date().getMonth(),
+      selectedDay: 1,
+      monthsData: {}, // key: "YYYY-MM" -> { days: { 1: { isHoliday, saturdayEnabled, completed, inactiveSectors: [], clima, faena, cellOverrides: {} } }, weekSeeds: { 0: 12345 } }
+      activeMatrizSheet: "POES"
+    };
+
+    // Inicialización al cargar la página
+    window.addEventListener("DOMContentLoaded", () => {
+      loadFromStorage();
+      populateSectorSelects();
+
+      // Seleccionar hoy si estamos en el mes/año actual, sino día 1 hábil
+      const today = new Date();
+      appState.year = today.getFullYear();
+      appState.month = today.getMonth();
+      document.getElementById("input-year").value = appState.year;
+      document.getElementById("select-month").value = appState.month;
+
+      ensureMonthInitialized(appState.year, appState.month);
+      appState.selectedDay = today.getDate();
+
+      // Cargar inputs de encabezado
+      document.getElementById("cfg-planta").value = appState.header.planta || "";
+      document.getElementById("cfg-senasa").value = appState.header.senasa || "";
+      document.getElementById("cfg-inspector").value = appState.header.inspector || "";
+      document.getElementById("cfg-turno").value = appState.header.turno || "";
+
+      renderAll();
+    });
+
+    function loadFromStorage() {
+      try {
+        const savedTasks = localStorage.getItem(STORAGE_KEYS.TASKS);
+        if (savedTasks) {
+          appState.tasks = JSON.parse(savedTasks);
+        } else {
+          appState.tasks = DEFAULT_TASKS_RAW.map((t, idx) => ({ id: "T_" + (idx + 1), ...t }));
+          saveTasks();
+        }
+
+        const savedHeader = localStorage.getItem(STORAGE_KEYS.HEADER);
+        if (savedHeader) {
+          appState.header = { ...appState.header, ...JSON.parse(savedHeader) };
+        }
+
+        const savedMonths = localStorage.getItem(STORAGE_KEYS.MONTHS);
+        if (savedMonths) {
+          appState.monthsData = JSON.parse(savedMonths);
+        }
+      } catch (e) {
+        console.error("Error cargando localStorage:", e);
+        appState.tasks = DEFAULT_TASKS_RAW.map((t, idx) => ({ id: "T_" + (idx + 1), ...t }));
+      }
+    }
+
+    function saveTasks() {
+      localStorage.setItem(STORAGE_KEYS.TASKS, JSON.stringify(appState.tasks));
+    }
+
+    function saveHeaderConfig() {
+      appState.header.planta = document.getElementById("cfg-planta").value;
+      appState.header.senasa = document.getElementById("cfg-senasa").value;
+      appState.header.inspector = document.getElementById("cfg-inspector").value;
+      appState.header.turno = document.getElementById("cfg-turno").value;
+      localStorage.setItem(STORAGE_KEYS.HEADER, JSON.stringify(appState.header));
+      renderDailyPreview();
+    }
+
+    function saveMonthsData() {
+      localStorage.setItem(STORAGE_KEYS.MONTHS, JSON.stringify(appState.monthsData));
+    }
+
+    function getMonthKey(year, month) {
+      return `${year}-${String(month + 1).padStart(2, "0")}`;
+    }
+
+    function ensureMonthInitialized(year, month) {
+      const key = getMonthKey(year, month);
+      if (!appState.monthsData[key]) {
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const daysObj = {};
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dow = new Date(year, month, d).getDay(); // 0=Dom, 6=Sab
+          daysObj[d] = {
+            isHoliday: false,
+            saturdayActive: false, // Por defecto sábados inactivos, activables por semana
+            completed: false,
+            inactiveSectors: [],
+            clima: "",
+            faena: "",
+            cellStatus: {} // taskId -> 'OK' | 'NC' | 'INC' | 'RP'
+          };
+        }
+        appState.monthsData[key] = {
+          days: daysObj,
+          weekSeeds: {}
+        };
+        saveMonthsData();
+      }
+      return appState.monthsData[key];
+    }
+
+    // =========================================================================
+    // 3. MOTOR DE ASIGNACIÓN SEMANAL ALEATORIA SIN REPETICIÓN (FISHER-YATES)
+    // =========================================================================
+    // Generador pseudoaleatorio determinístico con semilla (Mulberry32)
+    function mulberry32(seed) {
+      return function() {
+        let t = seed += 0x6D2B79F5;
+        t = Math.imul(t ^ t >>> 15, t | 1);
+        t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+
+    function seededShuffle(array, seed) {
+      const arr = [...array];
+      const rng = mulberry32(seed);
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    /**
+     * Agrupa los días del mes en semanas (Lunes a Domingo).
+     * Retorna array de semanas, cada una con array de números de día [1..31].
+     */
+    function getMonthWeeks(year, month) {
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const weeks = [];
+      let currentWeek = [];
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dow = new Date(year, month, d).getDay(); // 0=Dom, 1=Lun ... 6=Sab
+        if (dow === 1 && currentWeek.length > 0) {
+          weeks.push(currentWeek);
+          currentWeek = [];
+        }
+        currentWeek.push(d);
+      }
+      if (currentWeek.length > 0) {
+        weeks.push(currentWeek);
+      }
+      return weeks;
+    }
+
+    /**
+     * Determina si un día está operativo (no es domingo, no es sábado deshabilitado, no es feriado).
+     */
+    function isDayOperational(year, month, dayNum, monthState) {
+      const dow = new Date(year, month, dayNum).getDay();
+      const dayCfg = monthState.days[dayNum];
+      if (!dayCfg) return false;
+      if (dow === 0) return false; // Domingo nunca
+      if (dow === 6 && !dayCfg.saturdayActive) return false; // Sábado solo si se activó
+      if (dayCfg.isHoliday) return false; // Feriado / Sin actividad general
+      return true;
+    }
+
+    /**
+     * Calcula la asignación completa de tareas para cada día del mes.
+     * Garantiza:
+     * - Reparto aleatorio sin repetición dentro de cada semana por (Programa + Momento + Sector).
+     * - Si un día es feriado o un sector no trabaja ese día, las tareas de esa semana se reparten
+     *   entre los días en que ese sector SÍ esté activo esa semana.
+     * - Retorna un mapa: { [dayNum]: Array<Task> }
+     */
+    function computeMonthlySchedule(year, month) {
+      const monthState = ensureMonthInitialized(year, month);
+      const weeks = getMonthWeeks(year, month);
+      const scheduleByDay = {};
+
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      for (let d = 1; d <= daysInMonth; d++) {
+        scheduleByDay[d] = [];
+      }
+
+      // Agrupar todas las tareas de la BD por clave única: programa|momento|sector
+      const groups = {};
+      appState.tasks.forEach(task => {
+        const gKey = `${task.programa}|${task.momento}|${task.sector}`;
+        if (!groups[gKey]) groups[gKey] = [];
+        groups[gKey].push(task);
+      });
+
+      // Procesar semana por semana
+      weeks.forEach((weekDays, weekIdx) => {
+        // Semilla base de la semana (si el usuario presionó re-sortear, cambia weekSeeds[weekIdx])
+        const userSeedOffset = monthState.weekSeeds[weekIdx] || 1;
+        const baseSeed = (year * 10000) + ((month + 1) * 100) + (weekIdx + 1) * 17 + userSeedOffset;
+
+        // Para cada grupo de tareas (ej. POES | PRE-OPERACIONAL | DESPOSTADA)
+        Object.keys(groups).forEach((gKey, gIdx) => {
+          const groupTasks = groups[gKey];
+          const sectorName = groupTasks[0].sector;
+
+          // Filtrar los días de ESTA semana en los que el establecimiento opera Y este sector está activo
+          const activeDaysForSector = weekDays.filter(d => {
+            if (!isDayOperational(year, month, d, monthState)) return false;
+            const inactiveList = monthState.days[d].inactiveSectors || [];
+            return !inactiveList.includes(sectorName);
+          });
+
+          const numActiveDays = activeDaysForSector.length;
+          if (numActiveDays === 0) return; // Nadie trabajó este sector esta semana
+
+          // Mezclar aleatoriamente las tareas del grupo con semilla determinística
+          const shuffled = seededShuffle(groupTasks, baseSeed + gIdx * 97);
+          const totalTasks = shuffled.length;
+
+          if (totalTasks >= numActiveDays) {
+            // Caso estándar: ej. 10 tareas en 5 días -> 2 por día; 23 tareas en 5 días -> 5,5,5,4,4
+            // Se reparten TODAS sin repetir ninguna en la semana
+            const baseQuota = Math.floor(totalTasks / numActiveDays);
+            const remainder = totalTasks % numActiveDays;
+            let cursor = 0;
+
+            activeDaysForSector.forEach((dayNum, idx) => {
+              const count = baseQuota + (idx < remainder ? 1 : 0);
+              const slice = shuffled.slice(cursor, cursor + count);
+              cursor += count;
+              scheduleByDay[dayNum].push(...slice);
+            });
+          } else {
+            // Caso de sectores con pocas tareas (ej. BPM Menudencias tiene 1 sola tarea, o APPCC Playa tiene 1)
+            // Como es un control diario, esa tarea se asigna cada día que opere el sector,
+            // o si hay 3 tareas y 5 días, se asigna 1 por día rotando sin repetir hasta agotar y luego reinicia.
+            activeDaysForSector.forEach((dayNum, idx) => {
+              const taskToAssign = shuffled[idx % totalTasks];
+              scheduleByDay[dayNum].push(taskToAssign);
+            });
+          }
+        });
+      });
+
+      return scheduleByDay;
+    }
+
+    // =========================================================================
+    // 4. RENDERIZADO DE PESTAÑA 1: CALENDARIO Y PLANILLA DIARIA A4
+    // =========================================================================
+    function renderAll() {
+      renderCalendarWeeks();
+      renderDayControls();
+      renderDailyPreview();
+      if (!document.getElementById("view-matriz").classList.contains("hidden")) {
+        renderMatrizTable();
+      }
+      if (!document.getElementById("view-basedatos").classList.contains("hidden")) {
+        renderDBTable();
+      }
+    }
+
+    function onMonthYearChange() {
+      appState.month = parseInt(document.getElementById("select-month").value, 10);
+      appState.year = parseInt(document.getElementById("input-year").value, 10) || new Date().getFullYear();
+      ensureMonthInitialized(appState.year, appState.month);
+      const maxDays = new Date(appState.year, appState.month + 1, 0).getDate();
+      if (appState.selectedDay > maxDays) appState.selectedDay = 1;
+      renderAll();
+    }
+
+    function renderCalendarWeeks() {
+      const container = document.getElementById("calendar-weeks-container");
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const weeks = getMonthWeeks(appState.year, appState.month);
+      const schedule = computeMonthlySchedule(appState.year, appState.month);
+
+      container.innerHTML = "";
+
+      weeks.forEach((weekDays, wIdx) => {
+        // Verificar si esta semana tiene un sábado y si está habilitado
+        const satDay = weekDays.find(d => new Date(appState.year, appState.month, d).getDay() === 6);
+        const satEnabled = satDay ? monthState.days[satDay].saturdayActive : false;
+
+        const weekCard = document.createElement("div");
+        weekCard.className = "border border-slate-200 rounded-xl p-2 bg-slate-50/70";
+
+        // Cabecera de la semana
+        let headerHtml = `
+          <div class="flex items-center justify-between mb-1.5 px-1">
+            <span class="text-[11px] font-bold text-slate-600 uppercase">Semana ${wIdx + 1}</span>
+            <div class="flex items-center gap-1.5">
+              ${satDay ? `
+                <button onclick="toggleWeekSaturday(${satDay})" class="text-[10px] px-2 py-0.5 rounded-md font-semibold border transition ${satEnabled ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'}">
+                  ${satEnabled ? '✓ Sáb ' + satDay + ' Activo' : '+ Habilitar Sáb ' + satDay}
+                </button>
+              ` : ''}
+            </div>
+          </div>
+          <div class="grid grid-cols-7 gap-1">
+        `;
+
+        // Rellenar espacios vacíos antes del primer día de la semana (si el mes no empieza en Lunes)
+        const firstDow = new Date(appState.year, appState.month, weekDays[0]).getDay();
+        const mondayOffset = firstDow === 0 ? 6 : firstDow - 1;
+        for (let empty = 0; empty < mondayOffset; empty++) {
+          headerHtml += `<div class="h-12 rounded-lg bg-transparent"></div>`;
+        }
+
+        weekDays.forEach(d => {
+          const dow = new Date(appState.year, appState.month, d).getDay();
+          const shortDay = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"][dow];
+          const dayCfg = monthState.days[d];
+          const isOp = isDayOperational(appState.year, appState.month, d, monthState);
+          const isSelected = d === appState.selectedDay;
+          const taskCount = schedule[d] ? schedule[d].length : 0;
+
+          let bgClass = "bg-white border-slate-300 text-slate-800 hover:border-emerald-500";
+          if (dayCfg.completed && isOp) {
+            bgClass = "bg-emerald-500 border-emerald-600 text-white";
+          } else if (dayCfg.isHoliday) {
+            bgClass = "bg-amber-100 border-amber-400 text-amber-900";
+          } else if (!isOp) {
+            bgClass = "bg-slate-200/80 border-slate-200 text-slate-400";
+          }
+
+          const ringClass = isSelected ? "ring-2 ring-slate-900 ring-offset-1 scale-[1.03] z-10" : "";
+
+          headerHtml += `
+            <button onclick="selectDay(${d})" class="h-12 rounded-lg border flex flex-col items-center justify-center p-0.5 transition relative ${bgClass} ${ringClass}">
+              <span class="text-[9px] uppercase font-semibold opacity-80 leading-none">${shortDay}</span>
+              <span class="text-xs font-extrabold leading-tight">${d}</span>
+              <span class="text-[9px] leading-none opacity-90">${dayCfg.isHoliday ? 'FER' : (isOp ? taskCount + 't' : '-')}</span>
+            </button>
+          `;
+        });
+
+        headerHtml += `</div>`;
+        weekCard.innerHTML = headerHtml;
+        container.appendChild(weekCard);
+      });
+    }
+
+    function selectDay(dayNum) {
+      appState.selectedDay = dayNum;
+      renderAll();
+    }
+
+    function toggleWeekSaturday(satDayNum) {
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      monthState.days[satDayNum].saturdayActive = !monthState.days[satDayNum].saturdayActive;
+      saveMonthsData();
+      showToast(monthState.days[satDayNum].saturdayActive ? `Sábado ${satDayNum} habilitado. Tareas semanales recalculadas.` : `Sábado ${satDayNum} deshabilitado.`);
+      renderAll();
+    }
+
+    function toggleDayHoliday() {
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const dayCfg = monthState.days[appState.selectedDay];
+      dayCfg.isHoliday = !dayCfg.isHoliday;
+      if (dayCfg.isHoliday) dayCfg.completed = false;
+      saveMonthsData();
+      showToast(dayCfg.isHoliday ? "Día marcado como Feriado / Sin Actividad. Tareas redistribuidas en la semana." : "Día reactivado como jornada operativa.");
+      renderAll();
+    }
+
+    function toggleDayCompleted() {
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const dayCfg = monthState.days[appState.selectedDay];
+      if (!isDayOperational(appState.year, appState.month, appState.selectedDay, monthState)) {
+        showToast("Este día no está operativo (Fin de semana o Feriado).");
+        return;
+      }
+      dayCfg.completed = !dayCfg.completed;
+      saveMonthsData();
+      showToast(dayCfg.completed ? "Jornada marcada como REALIZADA (pintada en matriz .ODS)." : "Marca de jornada realizada quitada.");
+      renderAll();
+    }
+
+    function toggleSectorInDay(sectorName) {
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const dayCfg = monthState.days[appState.selectedDay];
+      if (!dayCfg.inactiveSectors) dayCfg.inactiveSectors = [];
+
+      const idx = dayCfg.inactiveSectors.indexOf(sectorName);
+      if (idx >= 0) {
+        dayCfg.inactiveSectors.splice(idx, 1);
+      } else {
+        dayCfg.inactiveSectors.push(sectorName);
+      }
+      saveMonthsData();
+      showToast(`Actividad de ${sectorName} actualizada. Tareas semanales redistribuidas.`);
+      renderAll();
+    }
+
+    function reshuffleSelectedWeek() {
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const weeks = getMonthWeeks(appState.year, appState.month);
+      const wIdx = weeks.findIndex(w => w.includes(appState.selectedDay));
+      if (wIdx >= 0) {
+        monthState.weekSeeds[wIdx] = Math.floor(Math.random() * 100000) + 1;
+        saveMonthsData();
+        showToast(`Semana ${wIdx + 1} re-sorteada aleatoriamente sin repetir tareas.`);
+        renderAll();
+      }
+    }
+
+    function saveDayMeta() {
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const dayCfg = monthState.days[appState.selectedDay];
+      dayCfg.clima = document.getElementById("day-clima").value;
+      dayCfg.faena = document.getElementById("day-faena").value;
+      saveMonthsData();
+      renderDailyPreview();
+    }
+
+    function renderDayControls() {
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const dayCfg = monthState.days[appState.selectedDay];
+      const dateObj = new Date(appState.year, appState.month, appState.selectedDay);
+      const dayName = DAY_NAMES[dateObj.getDay()];
+
+      document.getElementById("selected-day-title").textContent = `${dayName} ${appState.selectedDay} de ${MONTH_NAMES[appState.month]} ${appState.year}`;
+
+      // Botón Feriado
+      const btnHol = document.getElementById("btn-toggle-holiday");
+      if (dayCfg.isHoliday) {
+        btnHol.className = "px-3 py-2 rounded-xl text-xs font-bold border bg-amber-500 text-white border-amber-600 transition flex items-center justify-center gap-1.5";
+        btnHol.textContent = "✓ Feriado / Sin Actividad";
+      } else {
+        btnHol.className = "px-3 py-2 rounded-xl text-xs font-bold border bg-white hover:bg-amber-50 text-amber-800 border-amber-300 transition flex items-center justify-center gap-1.5";
+        btnHol.textContent = "🚫 Marcar Feriado / Sin Act.";
+      }
+
+      // Botón Realizado
+      const btnComp = document.getElementById("btn-toggle-completed");
+      if (dayCfg.completed) {
+        btnComp.className = "px-3 py-2 rounded-xl text-xs font-bold border bg-emerald-600 text-white border-emerald-700 transition flex items-center justify-center gap-1.5";
+        btnComp.textContent = "✓ Día Realizado (Pintado)";
+      } else {
+        btnComp.className = "px-3 py-2 rounded-xl text-xs font-bold border bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-300 transition flex items-center justify-center gap-1.5";
+        btnComp.textContent = "✅ Marcar Día Realizado";
+      }
+
+      // Checkboxes de sectores
+      const sectorsContainer = document.getElementById("day-sectors-checkboxes");
+      const isOp = isDayOperational(appState.year, appState.month, appState.selectedDay, monthState);
+      sectorsContainer.innerHTML = "";
+
+      SECTORES_ORDEN.forEach(sec => {
+        const isActive = isOp && !(dayCfg.inactiveSectors || []).includes(sec);
+        const label = document.createElement("label");
+        label.className = `flex items-center gap-1.5 p-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition ${isActive ? 'bg-slate-50 border-slate-300 text-slate-800' : 'bg-slate-100 border-slate-200 text-slate-400 line-through'}`;
+        label.innerHTML = `
+          <input type="checkbox" ${isActive ? 'checked' : ''} ${!isOp ? 'disabled' : ''} onchange="toggleSectorInDay('${sec}')" class="rounded text-emerald-600">
+          <span class="truncate" title="${sec}">${sec}</span>
+        `;
+        sectorsContainer.appendChild(label);
+      });
+
+      document.getElementById("day-clima").value = dayCfg.clima || "";
+      document.getElementById("day-faena").value = dayCfg.faena || "";
+    }
+
+    /**
+     * Genera la etiqueta visual de Programa + Momento dentro de cada sector
+     */
+    function getProgramBadgeHTML(task) {
+      if (task.programa === "POES") {
+        if (task.momento === "PRE-OPERACIONAL") {
+          return `<span class="inline-block px-1 py-0.2 rounded text-[8.5px] font-extrabold bg-amber-100 text-amber-900 border border-amber-400 leading-tight shrink-0">POES PRE</span>`;
+        }
+        return `<span class="inline-block px-1 py-0.2 rounded text-[8.5px] font-extrabold bg-sky-100 text-sky-900 border border-sky-400 leading-tight shrink-0">POES OP</span>`;
+      }
+      if (task.programa === "BPM") {
+        return `<span class="inline-block px-1 py-0.2 rounded text-[8.5px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-400 leading-tight shrink-0">BPM</span>`;
+      }
+      if (task.programa === "APPCC") {
+        return `<span class="inline-block px-1 py-0.2 rounded text-[8.5px] font-extrabold bg-rose-100 text-rose-900 border border-rose-400 leading-tight shrink-0">APPCC</span>`;
+      }
+      if (task.programa === "BIENESTAR_ANIMAL") {
+        return `<span class="inline-block px-1 py-0.2 rounded text-[8.5px] font-extrabold bg-purple-100 text-purple-900 border border-purple-400 leading-tight shrink-0">B.ANIM</span>`;
+      }
+      if (task.programa === "SPS") {
+        return `<span class="inline-block px-1 py-0.2 rounded text-[8.5px] font-extrabold bg-slate-200 text-slate-900 border border-slate-400 leading-tight shrink-0">SPS SEM</span>`;
+      }
+      return `<span class="inline-block px-1 py-0.2 rounded text-[8.5px] font-bold bg-gray-100 text-gray-800 border border-gray-400">${task.programa}</span>`;
+    }
+
+    /**
+     * Renderiza la hoja A4 compacta agrupada por Sector físico para recorrido en planta
+     */
+    function renderDailyPreview() {
+      const printArea = document.getElementById("print-area");
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const dayCfg = monthState.days[appState.selectedDay];
+      const schedule = computeMonthlySchedule(appState.year, appState.month);
+      const dayTasks = schedule[appState.selectedDay] || [];
+
+      const dateObj = new Date(appState.year, appState.month, appState.selectedDay);
+      const dayName = DAY_NAMES[dateObj.getDay()];
+      const formattedDate = `${String(appState.selectedDay).padStart(2, '0')}/${String(appState.month + 1).padStart(2, '0')}/${appState.year}`;
+
+      document.getElementById("preview-stats-badge").textContent = `${dayTasks.length} tareas asignadas hoy`;
+
+      const twoCols = document.getElementById("chk-two-cols").checked;
+
+      // Encabezado Profesional Compacto tipo SENASA / SIV
+      let html = `
+        <div class="border-2 border-slate-800 rounded-md overflow-hidden mb-2">
+          <div class="bg-slate-900 text-white px-3 py-1.5 flex items-center justify-between">
+            <div>
+              <div class="text-[11px] font-extrabold tracking-wide uppercase">SERVICIO DE INSPECCIÓN VETERINARIA (SIV) — REGISTRO DIARIO DE VERIFICACIÓN</div>
+              <div class="text-[9.5px] text-slate-300">Programas: POES (Pre-Op / Op) · BPM · APPCC · Bienestar Animal · SPS</div>
+            </div>
+            <div class="text-right">
+              <div class="text-xs font-extrabold bg-white text-slate-900 px-2 py-0.5 rounded-xs">${dayName.toUpperCase()} ${formattedDate}</div>
+            </div>
+          </div>
+          
+          <div class="grid grid-cols-12 text-[9.5px] divide-x divide-y divide-slate-400 bg-slate-50">
+            <div class="col-span-6 px-2 py-1"><span class="font-bold text-slate-600">ESTABLECIMIENTO:</span> <span class="font-bold uppercase">${escapeHtml(appState.header.planta)}</span></div>
+            <div class="col-span-3 px-2 py-1"><span class="font-bold text-slate-600">N° OFICIAL:</span> <span class="font-bold">${escapeHtml(appState.header.senasa)}</span></div>
+            <div class="col-span-3 px-2 py-1"><span class="font-bold text-slate-600">TURNO:</span> <span class="font-semibold">${escapeHtml(appState.header.turno)}</span></div>
+            
+            <div class="col-span-5 px-2 py-1"><span class="font-bold text-slate-600">INSPECTOR ACTUANTE:</span> <span class="font-semibold">${escapeHtml(appState.header.inspector)}</span></div>
+            <div class="col-span-3 px-2 py-1"><span class="font-bold text-slate-600">CLIMA / T° EXT:</span> <span>${escapeHtml(dayCfg.clima || "____°C")}</span></div>
+            <div class="col-span-4 px-2 py-1"><span class="font-bold text-slate-600">FAENA / ACTIVIDAD:</span> <span>${escapeHtml(dayCfg.faena || "Normal")}</span></div>
+          </div>
+        </div>
+
+        <!-- Barra de Referencias de Calificación Compacta -->
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[8.5px] bg-slate-100 border border-slate-400 rounded-xs px-2 py-1 mb-2">
+          <div class="flex items-center gap-3 font-semibold">
+            <span><strong>C</strong> = Cumple</span>
+            <span><strong>NC</strong> = No Conformidad (Anexo II)</span>
+            <span><strong>INC</strong> = Incumplimiento (Anexo II)</span>
+            <span><strong>RP</strong> = Riesgo Producto</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="px-1 rounded bg-amber-100 border border-amber-400 font-bold">POES PRE</span>
+            <span class="px-1 rounded bg-sky-100 border border-sky-400 font-bold">POES OP</span>
+            <span class="px-1 rounded bg-emerald-100 border border-emerald-400 font-bold">BPM</span>
+            <span class="px-1 rounded bg-rose-100 border border-rose-400 font-bold">APPCC</span>
+            <span class="px-1 rounded bg-purple-100 border border-purple-400 font-bold">B.ANIM</span>
+            <span class="px-1 rounded bg-slate-200 border border-slate-400 font-bold">SPS</span>
+          </div>
+        </div>
+      `;
+
+      // Si el día no tiene tareas (Feriado o Domingo/Sábado inactivo)
+      if (dayTasks.length === 0) {
+        html += `
+          <div class="border-2 border-dashed border-amber-400 bg-amber-50 rounded-xl p-8 text-center my-6">
+            <div class="text-2xl mb-1">🚫</div>
+            <h3 class="text-base font-extrabold text-amber-900 uppercase">Jornada Sin Actividad Operativa</h3>
+            <p class="text-xs text-amber-800 mt-1">
+              ${dayCfg.isHoliday ? 'Este día fue marcado como Feriado / Planta Parada.' : 'Día no laborable según calendario semanal.'}
+              Las tareas semanales han sido redistribuidas automáticamente en los días hábiles activos de la semana.
+            </p>
+          </div>
+        `;
+        printArea.innerHTML = html;
+        return;
+      }
+
+      // Agrupar las tareas del día por SECTOR FÍSICO siguiendo el orden lógico de recorrido
+      const tasksBySector = {};
+      SECTORES_ORDEN.forEach(s => { tasksBySector[s] = []; });
+      dayTasks.forEach(t => {
+        if (!tasksBySector[t.sector]) tasksBySector[t.sector] = [];
+        tasksBySector[t.sector].push(t);
+      });
+
+      // Ordenar tareas dentro de cada sector por Programa y Momento (Pre-op primero, luego Op, BPM, APPCC, B.Anim, SPS)
+      const progOrder = { "POES": 1, "BPM": 2, "APPCC": 3, "BIENESTAR_ANIMAL": 4, "SPS": 5 };
+      const momOrder = { "PRE-OPERACIONAL": 1, "OPERATIVIDAD": 2, "PCC / OPERATIVO": 3, "SEMANAL": 4 };
+
+      html += `<div class="${twoCols ? 'print-columns md:columns-2 gap-2.5' : 'flex flex-col gap-2'}">`;
+
+      Object.keys(tasksBySector).forEach(sectorName => {
+        const list = tasksBySector[sectorName];
+        if (!list || list.length === 0) return;
+
+        list.sort((a, b) => {
+          const pDiff = (progOrder[a.programa] || 9) - (progOrder[b.programa] || 9);
+          if (pDiff !== 0) return pDiff;
+          return (momOrder[a.momento] || 9) - (momOrder[b.momento] || 9);
+        });
+
+        html += `
+          <div class="sector-card-print border border-slate-700 rounded-xs mb-2 break-inside-avoid bg-white">
+            <!-- Cabecera del Sector -->
+            <div class="bg-slate-800 text-white px-2 py-0.5 flex items-center justify-between">
+              <span class="text-[9.5px] font-extrabold tracking-wide uppercase">${escapeHtml(sectorName)}</span>
+              <span class="text-[8.5px] text-slate-300 font-semibold">${list.length} ítems</span>
+            </div>
+            <!-- Tabla Ultra Compacta de Tareas del Sector -->
+            <table class="w-full border-collapse text-[8.8px] leading-tight">
+              <thead>
+                <tr class="bg-slate-100 border-b border-slate-400 text-[7.8px] text-slate-700">
+                  <th class="text-left px-1.5 py-0.5 font-bold">PROG. / PUNTO A INSPECCIONAR</th>
+                  <th class="w-4 text-center border-l border-slate-300 font-bold">C</th>
+                  <th class="w-4 text-center border-l border-slate-300 font-bold">NC</th>
+                  <th class="w-4 text-center border-l border-slate-300 font-bold">INC</th>
+                  <th class="w-4 text-center border-l border-slate-300 font-bold">RP</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-300">
+        `;
+
+        list.forEach(task => {
+          html += `
+            <tr>
+              <td class="px-1.5 py-0.5 align-middle">
+                <div class="flex items-start gap-1">
+                  ${getProgramBadgeHTML(task)}
+                  <span class="font-medium text-slate-900">${escapeHtml(task.nombre)}</span>
+                </div>
+              </td>
+              <td class="border-l border-slate-300 text-center align-middle"><span class="inline-block w-2.5 h-2.5 border border-slate-600 rounded-[1px]"></span></td>
+              <td class="border-l border-slate-300 text-center align-middle"><span class="inline-block w-2.5 h-2.5 border border-slate-600 rounded-[1px]"></span></td>
+              <td class="border-l border-slate-300 text-center align-middle"><span class="inline-block w-2.5 h-2.5 border border-slate-600 rounded-[1px]"></span></td>
+              <td class="border-l border-slate-300 text-center align-middle"><span class="inline-block w-2.5 h-2.5 border border-slate-600 rounded-[1px]"></span></td>
+            </tr>
+          `;
+        });
+
+        html += `
+              </tbody>
+            </table>
+          </div>
+        `;
+      });
+
+      html += `</div>`;
+
+      // Pie de página con Registro de Hallazgos / Acciones Correctivas y Firmas
+      html += `
+        <div class="print-footer-block mt-2 border border-slate-700 rounded-xs overflow-hidden text-[9px]">
+          <div class="bg-slate-200 px-2 py-0.5 font-bold uppercase text-slate-800 border-b border-slate-400">
+            OBSERVACIONES / HALLAZGOS / MEDIDAS CORRECTIVAS INMEDIATAS (N° ACTA / MEMO):
+          </div>
+          <div class="p-1.5 space-y-2.5 bg-white">
+            <div class="border-b border-dotted border-slate-400 h-3"></div>
+            <div class="border-b border-dotted border-slate-400 h-3"></div>
+            <div class="border-b border-dotted border-slate-400 h-3"></div>
+          </div>
+          <div class="grid grid-cols-2 border-t border-slate-700 bg-slate-50 divide-x divide-slate-700">
+            <div class="p-2 pt-7 text-center">
+              <div class="border-t border-slate-500 w-3/4 mx-auto pt-0.5 font-bold text-[8.5px]">FIRMA Y SELLO INSPECTOR VETERINARIO (SIV)</div>
+            </div>
+            <div class="p-2 pt-7 text-center">
+              <div class="border-t border-slate-500 w-3/4 mx-auto pt-0.5 font-bold text-[8.5px]">NOTIFICADO RESPONSABLE DE PLANTA / GARANTÍA CALIDAD</div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      printArea.innerHTML = html;
+    }
+
+    function togglePreviewColumns() {
+      renderDailyPreview();
+    }
+
+    // =========================================================================
+    // 5. PESTAÑA 2: MATRIZ MENSUAL (.ODS) Y EXPORTACIÓN CON SHEETJS
+    // =========================================================================
+    function selectMatrizSheet(sheetName) {
+      appState.activeMatrizSheet = sheetName;
+      document.querySelectorAll(".matriz-sheet-btn").forEach(btn => {
+        if (btn.textContent.replace(" ", "_") === sheetName) {
+          btn.className = "matriz-sheet-btn px-3 py-1 rounded-lg text-xs font-bold bg-slate-900 text-white";
+        } else {
+          btn.className = "matriz-sheet-btn px-3 py-1 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200";
+        }
+      });
+      renderMatrizTable();
+    }
+
+    function renderMatrizTable() {
+      const table = document.getElementById("matriz-table");
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const daysInMonth = new Date(appState.year, appState.month + 1, 0).getDate();
+      const schedule = computeMonthlySchedule(appState.year, appState.month);
+
+      document.getElementById("matriz-month-label").textContent = `${MONTH_NAMES[appState.month]} ${appState.year}`;
+
+      // Filtrar tareas del programa activo
+      const sheetTasks = appState.tasks.filter(t => t.programa === appState.activeMatrizSheet);
+
+      // Agrupar filas por sub-cabecera (Momento + Sector) como en el ODS original
+      const groupedRows = {};
+      sheetTasks.forEach(t => {
+        const subHeader = `${t.momento} — ${t.sector}`;
+        if (!groupedRows[subHeader]) groupedRows[subHeader] = [];
+        groupedRows[subHeader].push(t);
+      });
+
+      let html = `
+        <thead>
+          <tr class="bg-slate-900 text-white">
+            <th class="p-2 text-left sticky left-0 bg-slate-900 z-20 min-w-[260px] border-r border-slate-700">ÁREAS DETERMINADAS (${appState.activeMatrizSheet})</th>
+            <th class="p-2 text-center border-r border-slate-700">Frec.</th>
+      `;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dow = new Date(appState.year, appState.month, d).getDay();
+        const isWknd = dow === 0 || (dow === 6 && !monthState.days[d].saturdayActive);
+        const isHol = monthState.days[d].isHoliday;
+        const isComp = monthState.days[d].completed;
+        let thBg = "";
+        if (isComp) thBg = "bg-emerald-700";
+        else if (isHol) thBg = "bg-amber-700";
+        else if (isWknd) thBg = "bg-slate-700 text-slate-400";
+
+        html += `<th class="p-1 text-center min-w-[26px] border-r border-slate-700 ${thBg}">${d}</th>`;
+      }
+      html += `</tr></thead><tbody>`;
+
+      Object.keys(groupedRows).forEach(subHeader => {
+        const tasks = groupedRows[subHeader];
+        html += `
+          <tr class="bg-amber-100/90 border-y border-slate-300">
+            <td colspan="${daysInMonth + 2}" class="px-2.5 py-1 font-extrabold text-[11px] text-slate-900 sticky left-0 bg-amber-100">
+              ${escapeHtml(subHeader)}
+            </td>
+          </tr>
+        `;
+
+        tasks.forEach(task => {
+          html += `
+            <tr class="hover:bg-slate-50 border-b border-slate-200">
+              <td class="px-2.5 py-1.5 font-medium text-slate-800 sticky left-0 bg-white border-r border-slate-300 z-10">${escapeHtml(task.nombre)}</td>
+              <td class="px-1.5 py-1 text-center text-[10px] text-slate-500 border-r border-slate-200">${task.frecuencia}</td>
+          `;
+
+          for (let d = 1; d <= daysInMonth; d++) {
+            const dayCfg = monthState.days[d];
+            const isOp = isDayOperational(appState.year, appState.month, d, monthState);
+            const sectorInactive = (dayCfg.inactiveSectors || []).includes(task.sector);
+            const wasAssigned = (schedule[d] || []).some(st => st.id === task.id);
+            const customStatus = dayCfg.cellStatus ? dayCfg.cellStatus[task.id] : null;
+
+            let cellBg = "bg-white";
+            let symbol = wasAssigned ? "•" : "";
+
+            if (!isOp || sectorInactive) {
+              cellBg = "bg-slate-200 text-slate-400";
+              symbol = "";
+            } else if (customStatus === "RP") {
+              cellBg = "bg-red-600 text-white font-bold";
+              symbol = "RP";
+            } else if (customStatus === "INC") {
+              cellBg = "bg-orange-500 text-white font-bold";
+              symbol = "INC";
+            } else if (customStatus === "NC") {
+              cellBg = "bg-amber-400 text-slate-900 font-bold";
+              symbol = "NC";
+            } else if (customStatus === "OK" || (dayCfg.completed && wasAssigned)) {
+              cellBg = "bg-emerald-500 text-white font-bold";
+              symbol = "✓";
+            } else if (wasAssigned) {
+              cellBg = "bg-sky-50 text-sky-700 font-bold";
+            }
+
+            html += `
+              <td onclick="cycleMatrixCell(${d}, '${task.id}')" title="Día ${d}: Clic para alternar estado (Cumple / NC / INC / RP)" class="p-1 text-center border-r border-slate-200 cursor-pointer select-none transition ${cellBg}">
+                ${symbol}
+              </td>
+            `;
+          }
+          html += `</tr>`;
+        });
+      });
+
+      html += `</tbody>`;
+      table.innerHTML = html;
+    }
+
+    /**
+     * Permite al usuario hacer clic en una celda de la matriz para registrar hallazgos o cumplimiento
+     */
+    function cycleMatrixCell(dayNum, taskId) {
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const dayCfg = monthState.days[dayNum];
+      if (!isDayOperational(appState.year, appState.month, dayNum, monthState)) return;
+
+      if (!dayCfg.cellStatus) dayCfg.cellStatus = {};
+      const order = [null, "OK", "NC", "INC", "RP"];
+      const current = dayCfg.cellStatus[taskId] || null;
+      const next = order[(order.indexOf(current) + 1) % order.length];
+
+      if (next === null) delete dayCfg.cellStatus[taskId];
+      else dayCfg.cellStatus[taskId] = next;
+
+      saveMonthsData();
+      renderMatrizTable();
+    }
+
+    /**
+     * Genera y descarga un archivo .ODS real con las 5 hojas del programa mensual
+     */
+    function exportToODS() {
+      if (typeof XLSX === "undefined") {
+        showToast("La librería de exportación aún está cargando. Intentá nuevamente en unos segundos.");
+        return;
+      }
+
+      const wb = XLSX.utils.book_new();
+      const monthState = ensureMonthInitialized(appState.year, appState.month);
+      const daysInMonth = new Date(appState.year, appState.month + 1, 0).getDate();
+      const schedule = computeMonthlySchedule(appState.year, appState.month);
+      const monthTitle = `${MONTH_NAMES[appState.month].toUpperCase()} ${appState.year}`;
+
+      const sheetNames = ["POES", "BPM", "APPCC", "SPS", "BIENESTAR_ANIMAL"];
+
+      sheetNames.forEach(progName => {
+        const aoa = [];
+        // Fila 1: Título
+        const rowTitle = ["ÁREAS DETERMINADAS", "Frecuencia", `MES DE ${monthTitle}`];
+        aoa.push(rowTitle);
+
+        // Fila 2: Números de día 1..31
+        const rowDays = ["", ""];
+        for (let d = 1; d <= daysInMonth; d++) rowDays.push(d);
+        aoa.push(rowDays);
+
+        // Fila 3: Nombre del Programa
+        aoa.push([progName.replace("_", " "), ""]);
+
+        const sheetTasks = appState.tasks.filter(t => t.programa === progName);
+        const groupedRows = {};
+        sheetTasks.forEach(t => {
+          const subHeader = `${t.momento} - ${t.sector}`;
+          if (!groupedRows[subHeader]) groupedRows[subHeader] = [];
+          groupedRows[subHeader].push(t);
+        });
+
+        Object.keys(groupedRows).forEach(subHeader => {
+          aoa.push([subHeader, groupedRows[subHeader][0].frecuencia]);
+          groupedRows[subHeader].forEach(task => {
+            const row = [task.nombre, ""];
+            for (let d = 1; d <= daysInMonth; d++) {
+              const dayCfg = monthState.days[d];
+              const isOp = isDayOperational(appState.year, appState.month, d, monthState);
+              const sectorInactive = (dayCfg.inactiveSectors || []).includes(task.sector);
+              const wasAssigned = (schedule[d] || []).some(st => st.id === task.id);
+              const customStatus = dayCfg.cellStatus ? dayCfg.cellStatus[task.id] : null;
+
+              if (!isOp || sectorInactive) {
+                row.push("SIN ACT.");
+              } else if (customStatus) {
+                row.push(customStatus);
+              } else if (dayCfg.completed && wasAssigned) {
+                row.push("CUMPLIDO");
+              } else if (wasAssigned) {
+                row.push("PROGRAMADO");
+              } else {
+                row.push("");
+              }
+            }
+            aoa.push(row);
+          });
+        });
+
+        // Leyenda final
+        aoa.push([]);
+        aoa.push(["REFERENCIAS:", "CUMPLIDO = Sector Inspeccionado", "NC = No Conformidad", "INC = Incumplimiento", "RP = Riesgo Producto", "SIN ACT. = Sin Actividad"]);
+
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws["!cols"] = [{ wch: 48 }, { wch: 12 }, ...Array(daysInMonth).fill({ wch: 11 })];
+        XLSX.utils.book_append_sheet(wb, ws, progName);
+      });
+
+      const fileName = `${MONTH_NAMES[appState.month]}_${appState.year}_Programa_Mensual_SIV.ods`;
+      XLSX.writeFile(wb, fileName, { bookType: "ods" });
+      showToast(`Archivo "${fileName}" descargado correctamente.`);
+    }
+
+    // =========================================================================
+    // 6. PESTAÑA 3: BASE DE DATOS DE TAREAS (CRUD)
+    // =========================================================================
+    function populateSectorSelects() {
+      const newSec = document.getElementById("new-task-sector");
+      const filterSec = document.getElementById("db-filter-sector");
+      newSec.innerHTML = "";
+      filterSec.innerHTML = `<option value="ALL">Todos los Sectores</option>`;
+
+      SECTORES_ORDEN.forEach(sec => {
+        newSec.innerHTML += `<option value="${sec}">${sec}</option>`;
+        filterSec.innerHTML += `<option value="${sec}">${sec}</option>`;
+      });
+    }
+
+    function updateNewTaskMomentos() {
+      const prog = document.getElementById("new-task-programa").value;
+      const momSelect = document.getElementById("new-task-momento");
+      if (prog === "POES") {
+        momSelect.innerHTML = `<option value="PRE-OPERACIONAL">PRE-OPERACIONAL</option><option value="OPERATIVIDAD">OPERATIVIDAD</option>`;
+      } else if (prog === "SPS") {
+        momSelect.innerHTML = `<option value="SEMANAL">SEMANAL</option>`;
+      } else if (prog === "APPCC") {
+        momSelect.innerHTML = `<option value="PCC / OPERATIVO">PCC / OPERATIVO</option>`;
+      } else {
+        momSelect.innerHTML = `<option value="OPERATIVIDAD">OPERATIVIDAD</option>`;
+      }
+    }
+
+    function addNewTask(e) {
+      e.preventDefault();
+      const programa = document.getElementById("new-task-programa").value;
+      const momento = document.getElementById("new-task-momento").value;
+      const sector = document.getElementById("new-task-sector").value;
+      const nombre = document.getElementById("new-task-nombre").value.trim().toUpperCase();
+      if (!nombre) return;
+
+      const frecuencia = programa === "SPS" ? "SEMANAL" : "DIARIO";
+      const newTask = {
+        id: "T_" + Date.now(),
+        programa,
+        frecuencia,
+        momento,
+        sector,
+        nombre
+      };
+
+      appState.tasks.push(newTask);
+      saveTasks();
+      document.getElementById("new-task-nombre").value = "";
+      showToast("Nueva tarea agregada a la base de datos.");
+      renderAll();
+    }
+
+    function deleteTask(taskId) {
+      openConfirmModal(
+        "Eliminar Tarea",
+        "¿Seguro que deseas eliminar esta tarea de la base de datos? Se recalculará el reparto semanal.",
+        () => {
+          appState.tasks = appState.tasks.filter(t => t.id !== taskId);
+          saveTasks();
+          showToast("Tarea eliminada.");
+          renderAll();
+        }
+      );
+    }
+
+    function editTaskPrompt(taskId) {
+      const task = appState.tasks.find(t => t.id === taskId);
+      if (!task) return;
+      const row = document.getElementById(`db-row-${taskId}`);
+      if (!row) return;
+
+      row.innerHTML = `
+        <td class="p-2 font-bold">${task.programa}</td>
+        <td class="p-2">${task.momento}</td>
+        <td class="p-2">${task.sector}</td>
+        <td class="p-2">
+          <input type="text" id="edit-input-${taskId}" value="${escapeHtml(task.nombre)}" class="w-full rounded-lg border border-emerald-500 px-2 py-1 text-xs uppercase font-semibold">
+        </td>
+        <td class="p-2 text-right whitespace-nowrap">
+          <button onclick="saveTaskEdit('${taskId}')" class="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold mr-1">Guardar</button>
+          <button onclick="renderDBTable()" class="px-2 py-1 rounded bg-slate-200 text-slate-700">Cancelar</button>
+        </td>
+      `;
+    }
+
+    function saveTaskEdit(taskId) {
+      const input = document.getElementById(`edit-input-${taskId}`);
+      if (!input || !input.value.trim()) return;
+      const task = appState.tasks.find(t => t.id === taskId);
+      if (task) {
+        task.nombre = input.value.trim().toUpperCase();
+        saveTasks();
+        showToast("Tarea actualizada.");
+        renderAll();
+      }
+    }
+
+    function renderDBTable() {
+      const tbody = document.getElementById("db-table-body");
+      const search = document.getElementById("db-search").value.toLowerCase();
+      const progFilter = document.getElementById("db-filter-programa").value;
+      const secFilter = document.getElementById("db-filter-sector").value;
+
+      const filtered = appState.tasks.filter(t => {
+        if (progFilter !== "ALL" && t.programa !== progFilter) return false;
+        if (secFilter !== "ALL" && t.sector !== secFilter) return false;
+        if (search && !t.nombre.toLowerCase().includes(search) && !t.sector.toLowerCase().includes(search)) return false;
+        return true;
+      });
+
+      document.getElementById("db-count-label").textContent = `${filtered.length} tareas mostradas`;
+
+      tbody.innerHTML = filtered.map(t => `
+        <tr id="db-row-${t.id}" class="hover:bg-slate-50">
+          <td class="p-2.5 font-bold text-slate-700">${t.programa}</td>
+          <td class="p-2.5 text-slate-600">${t.momento}</td>
+          <td class="p-2.5 font-semibold text-slate-800">${t.sector}</td>
+          <td class="p-2.5 text-slate-900">${escapeHtml(t.nombre)}</td>
+          <td class="p-2.5 text-right whitespace-nowrap">
+            <button onclick="editTaskPrompt('${t.id}')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold mr-1">Editar</button>
+            <button onclick="deleteTask('${t.id}')" class="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-semibold">Borrar</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function confirmResetDB() {
+      openConfirmModal(
+        "Restaurar Base de Datos Original",
+        "¿Deseas restaurar las 152 tareas originales del archivo 'MAYO 2024 - Programa mensual SIV.ods'? Se perderán las tareas personalizadas.",
+        () => {
+          appState.tasks = DEFAULT_TASKS_RAW.map((t, idx) => ({ id: "T_" + (idx + 1), ...t }));
+          saveTasks();
+          showToast("Base de datos restaurada con los valores originales del SIV.");
+          renderAll();
+        }
+      );
+    }
+
+    function exportDBJson() {
+      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(appState.tasks, null, 2));
+      const dlAnchor = document.createElement("a");
+      dlAnchor.setAttribute("href", dataStr);
+      dlAnchor.setAttribute("download", "SIV_Base_Datos_Tareas.json");
+      document.body.appendChild(dlAnchor);
+      dlAnchor.click();
+      dlAnchor.remove();
+      showToast("Respaldo JSON descargado.");
+    }
+
+    function importDBJson(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].nombre) {
+            appState.tasks = parsed;
+            saveTasks();
+            showToast(`Se importaron ${parsed.length} tareas correctamente.`);
+            renderAll();
+          } else {
+            showToast("El archivo JSON no tiene un formato válido de tareas.");
+          }
+        } catch (err) {
+          showToast("Error al leer el archivo JSON.");
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // =========================================================================
+    // 7. UTILIDADES DE INTERFAZ (PESTAÑAS, MODALES, TOASTS)
+    // =========================================================================
+    function switchTab(tabName) {
+      ["planificacion", "matriz", "basedatos"].forEach(name => {
+        const view = document.getElementById(`view-${name}`);
+        const btn = document.getElementById(`tab-btn-${name}`);
+        if (name === tabName) {
+          view.classList.remove("hidden");
+          btn.className = "tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition bg-emerald-600 text-white shadow";
+        } else {
+          view.classList.add("hidden");
+          btn.className = "tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition text-slate-300 hover:text-white hover:bg-slate-700";
+        }
+      });
+
+      if (tabName === "matriz") renderMatrizTable();
+      if (tabName === "basedatos") renderDBTable();
+    }
+
+    function toggleEstConfig() {
+      const fields = document.getElementById("est-config-fields");
+      const btn = document.getElementById("btn-toggle-est");
+      if (fields.classList.contains("hidden")) {
+        fields.classList.remove("hidden");
+        btn.textContent = "Ocultar datos";
+      } else {
+        fields.classList.add("hidden");
+        btn.textContent = "Editar datos";
+      }
+    }
+
+    function showToast(message) {
+      const container = document.getElementById("toast-container");
+      const toast = document.createElement("div");
+      toast.className = "bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-slate-700 transition-opacity duration-300";
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = "0";
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+
+    function openConfirmModal(title, message, onConfirm) {
+      const modal = document.getElementById("custom-modal");
+      document.getElementById("modal-title").textContent = title;
+      document.getElementById("modal-message").textContent = message;
+      modal.classList.remove("hidden");
+
+      const btnCancel = document.getElementById("modal-cancel");
+      const btnConfirm = document.getElementById("modal-confirm");
+
+      const close = () => modal.classList.add("hidden");
+      btnCancel.onclick = close;
+      btnConfirm.onclick = () => {
+        close();
+        onConfirm();
+      };
+    }
+
+    function escapeHtml(str) {
+      if (!str) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+  </script>
+</body>
+</html>
